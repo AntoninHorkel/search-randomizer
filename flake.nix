@@ -46,7 +46,7 @@
             path: type: (builtins.match ".*src\/.*" path != null) || (craneLib.filterCargoSources path type);
           name = "source";
         };
-        buildInputs = [];
+        buildInputs = [ ];
         commonArgs = {
           inherit src buildInputs;
           strictDeps = true;
@@ -61,11 +61,56 @@
         cargoArtifactsDebug = craneLib.buildDepsOnly commonArgsDebug;
         debug = craneLib.buildPackage (commonArgsDebug // { inherit cargoArtifactsDebug; });
         release = craneLib.buildPackage (commonArgs // { profile = "release"; });
+      in
+      {
+        checks = {
+          inherit debug;
+          fmt = craneLib.cargoFmt {
+            inherit src;
+          };
+          toml-fmt = craneLib.taploFmt {
+            src = pkgs.lib.sources.sourceFilesBySuffices src [ ".toml" ];
+          };
+          clippy = craneLib.cargoClippy {
+            inherit src;
+            cargoArtifacts = cargoArtifactsDebug;
+          };
+          audit = craneLib.cargoAudit {
+            inherit src advisory-db;
+          };
+        };
+        packages = {
+          inherit debug release;
+          default = release;
+        };
+        devShells.default = craneLib.devShell {
+          checks = self.checks.${system};
+          packages = with pkgs; [
+            bacon
+            git
+            lldb
+            nixfmt-tree
+            pre-commit
+          ];
+          shellHook = "pre-commit install";
+          RUST_BACKTRACE = 1;
+          NIX_ENFORCE_NO_NATIVE = 0;
+        };
+        formatter = pkgs.nixfmt-tree;
+      }
+    )
+    // (
+      let
         moduleName = "search-randomizer"; # TODO: Get this from Cargo.toml
       in
       {
         homeModules.${moduleName} =
-          { config, lib, ... }:
+          {
+            config,
+            pkgs,
+            lib,
+            ...
+          }:
           let
             cfg = config.${moduleName};
           in
@@ -127,7 +172,9 @@
                   WantedBy = [ "default.target" ]; # TODO: "graphical-session.target"?
                 };
                 Service = {
-                  ExecStart = "${lib.getExe release} -i ${cfg.ip} -p ${cfg.port} -e ${cfg.engines}";
+                  ExecStart = "${
+                    lib.getExe self.packages.${pkgs.system}.release
+                  } -i ${cfg.ip} -p ${cfg.port} -e ${cfg.engines}";
                 };
               };
               programs.${cfg.browser.name}.profiles.${cfg.browser.profile}.search = lib.mkIf cfg.browser.enable {
@@ -152,40 +199,6 @@
               };
             };
           };
-        checks = {
-          inherit debug;
-          fmt = craneLib.cargoFmt {
-            inherit src;
-          };
-          toml-fmt = craneLib.taploFmt {
-            src = pkgs.lib.sources.sourceFilesBySuffices src [ ".toml" ];
-          };
-          clippy = craneLib.cargoClippy {
-            inherit src;
-            cargoArtifacts = cargoArtifactsDebug;
-          };
-          audit = craneLib.cargoAudit {
-            inherit src advisory-db;
-          };
-        };
-        packages = {
-          inherit debug release;
-          default = release;
-        };
-        devShells.default = craneLib.devShell {
-          checks = self.checks.${system};
-          packages = with pkgs; [
-            bacon
-            git
-            lldb
-            nixfmt-tree
-            pre-commit
-          ];
-          shellHook = "pre-commit install";
-          RUST_BACKTRACE = 1;
-          NIX_ENFORCE_NO_NATIVE = 0;
-        };
-        formatter = pkgs.nixfmt-tree;
       }
     );
 }
